@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin — Local AI</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0a0a0a; --surface: #111; --surface2: #161616;
+      --border: #1e1e1e; --border2: #252525;
+      --text: #e8e8e8; --text2: #999; --text3: #555;
+      --accent: #d97706; --green: #4ade80; --red: #f87171; --blue: #60a5fa;
+    }
+    body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; font-size: 14px; }
+
+    /* ── NAV ── */
+    nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 24px; border-bottom: 1px solid var(--border);
+      background: var(--surface); position: sticky; top: 0; z-index: 100;
+    }
+    .nav-logo { display: flex; align-items: center; gap: 9px; }
+    .logo-icon { width: 26px; height: 26px; background: linear-gradient(135deg, #d97706, #92400e); border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 12px; }
+    .nav-title { font-size: 14px; font-weight: 600; letter-spacing: -0.3px; }
+    .nav-right { display: flex; gap: 8px; align-items: center; }
+    .nav-link { font-size: 13px; color: var(--text2); text-decoration: none; padding: 6px 10px; border-radius: 7px; transition: all 0.15s; }
+    .nav-link:hover { background: var(--surface2); color: var(--text); }
+    .nav-tab { font-size: 13px; color: var(--text2); cursor: pointer; padding: 6px 12px; border-radius: 7px; transition: all 0.15s; border: none; background: none; font-family: 'Inter', sans-serif; }
+    .nav-tab:hover { background: var(--surface2); color: var(--text); }
+    .nav-tab.active { background: var(--surface2); color: var(--text); }
+
+    /* ── LAYOUT ── */
+    main { max-width: 1100px; margin: 0 auto; padding: 28px 24px; }
+
+    /* ── TABS ── */
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+
+    /* ── STAT CARDS ── */
+    .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-bottom: 28px; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .stat-label { font-size: 11px; color: var(--text3); text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 8px; }
+    .stat-value { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
+    .stat-value.green { color: var(--green); }
+    .stat-value.blue { color: var(--blue); }
+    .stat-value.yellow { color: var(--accent); }
+
+    /* ── SECTION ── */
+    .section { margin-bottom: 28px; }
+    .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .section-title { font-size: 15px; font-weight: 600; letter-spacing: -0.2px; }
+
+    /* ── TABLE ── */
+    .table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; }
+    th { font-size: 11px; color: var(--text3); text-transform: uppercase; letter-spacing: 0.07em; padding: 10px 16px; text-align: left; font-weight: 500; border-bottom: 1px solid var(--border); }
+    td { padding: 11px 16px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text2); }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface2); }
+
+    /* ── BUTTONS ── */
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 500; cursor: pointer; transition: all 0.15s; border: none; font-family: 'Inter', sans-serif; }
+    .btn-primary { background: var(--accent); color: #000; }
+    .btn-primary:hover { background: #f59e0b; }
+    .btn-ghost { background: var(--surface2); color: var(--text2); border: 1px solid var(--border2); }
+    .btn-ghost:hover { color: var(--text); border-color: #333; }
+    .btn-danger { background: rgba(248,113,113,0.1); color: var(--red); border: 1px solid rgba(248,113,113,0.2); }
+    .btn-danger:hover { background: rgba(248,113,113,0.15); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    /* ── MODAL ── */
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 200; display: flex; align-items: center; justify-content: center; display: none; }
+    .modal-bg.open { display: flex; }
+    .modal { background: var(--surface); border: 1px solid var(--border2); border-radius: 14px; padding: 28px; width: 380px; max-width: 95vw; }
+    .modal h3 { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+    .modal-sub { font-size: 13px; color: var(--text3); margin-bottom: 22px; }
+    .field { margin-bottom: 14px; }
+    label { display: block; font-size: 12px; color: var(--text3); margin-bottom: 6px; }
+    input { width: 100%; background: var(--surface2); border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; color: var(--text); font-size: 14px; font-family: 'Inter', sans-serif; outline: none; transition: border-color 0.15s; }
+    input:focus { border-color: var(--accent); }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+
+    /* ── SETTINGS ── */
+    textarea.setting-input {
+      width: 100%; background: var(--surface2); border: 1px solid var(--border2);
+      border-radius: 8px; padding: 12px; color: var(--text);
+      font-family: 'Inter', sans-serif; font-size: 14px;
+      resize: vertical; min-height: 120px; outline: none;
+      transition: border-color 0.15s; line-height: 1.6;
+    }
+    textarea.setting-input:focus { border-color: var(--accent); }
+
+    /* ── CONVO VIEWER ── */
+    .convo-viewer { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; max-height: 500px; overflow-y: auto; }
+    .cv-msg { padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .cv-msg:last-child { border-bottom: none; }
+    .cv-role { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text3); margin-bottom: 4px; font-weight: 600; }
+    .cv-role.user { color: var(--blue); }
+    .cv-role.assistant { color: var(--accent); }
+    .cv-content { font-size: 14px; color: var(--text2); line-height: 1.6; white-space: pre-wrap; }
+
+    /* ── BAR CHART ── */
+    .bar-chart { display: flex; align-items: flex-end; gap: 4px; height: 60px; margin-top: 10px; }
+    .bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .bar { width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; opacity: 0.7; transition: opacity 0.15s; }
+    .bar:hover { opacity: 1; }
+    .bar-lbl { font-size: 9px; color: var(--text3); white-space: nowrap; }
+
+    .empty-row { text-align: center; color: var(--text3); padding: 24px; font-size: 13px; }
+
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 11px; font-weight: 500; }
+    .badge-admin { background: rgba(217,119,6,0.15); color: var(--accent); }
+    .badge-user { background: var(--surface2); color: var(--text3); }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-logo">
+    <div class="logo-icon">✦</div>
+    <span class="nav-title">Admin</span>
+  </div>
+  <div class="nav-right">
+    <button class="nav-tab active" onclick="switchTab('analytics')">Analytics</button>
+    <button class="nav-tab" onclick="switchTab('users')">Users</button>
+    <button class="nav-tab" onclick="switchTab('conversations')">Conversations</button>
+    <button class="nav-tab" onclick="switchTab('settings')">Settings</button>
+    <a href="index.html" class="nav-link">← Chat</a>
+  </div>
+</nav>
+
+<main>
+
+  <!-- ANALYTICS TAB -->
+  <div class="tab-content active" id="tab-analytics">
+    <div class="stats" id="stats-grid">
+      <div class="stat"><div class="stat-label">Total Users</div><div class="stat-value blue" id="st-users">—</div></div>
+      <div class="stat"><div class="stat-label">Conversations</div><div class="stat-value" id="st-convos">—</div></div>
+      <div class="stat"><div class="stat-label">Messages</div><div class="stat-value" id="st-msgs">—</div></div>
+      <div class="stat"><div class="stat-label">Tokens Generated</div><div class="stat-value yellow" id="st-tokens">—</div></div>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><div class="section-title">Messages (last 7 days)</div></div>
+      <div class="bar-chart" id="bar-chart"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><div class="section-title">Most Active Users</div></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Username</th><th>Messages Sent</th></tr></thead>
+          <tbody id="top-users"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- USERS TAB -->
+  <div class="tab-content" id="tab-users">
+    <div class="section">
+      <div class="section-head">
+        <div class="section-title">Users</div>
+        <button class="btn btn-primary" onclick="openAddUser()">+ Add User</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Username</th><th>Role</th><th>Created</th><th>Actions</th></tr></thead>
+          <tbody id="users-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONVERSATIONS TAB -->
+  <div class="tab-content" id="tab-conversations">
+    <div class="section">
+      <div class="section-head"><div class="section-title">All Conversations</div></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Title</th><th>User</th><th>Model</th><th>Last Active</th><th>Actions</th></tr></thead>
+          <tbody id="convos-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="convo-detail" style="display:none">
+      <div class="section-head" style="margin-top:24px">
+        <div class="section-title" id="convo-detail-title">Conversation</div>
+        <button class="btn btn-ghost btn-sm" onclick="document.getElementById('convo-detail').style.display='none'">Close</button>
+      </div>
+      <div class="convo-viewer" id="convo-viewer"></div>
+    </div>
+  </div>
+
+  <!-- SETTINGS TAB -->
+  <div class="tab-content" id="tab-settings">
+    <div class="section">
+      <div class="section-head"><div class="section-title">System Prompt</div></div>
+      <p style="font-size:13px;color:var(--text3);margin-bottom:14px;line-height:1.6">
+        This prompt is prepended to every conversation. Use it to give the AI a persona, instructions, or constraints.
+      </p>
+      <textarea class="setting-input" id="system-prompt" placeholder="You are a helpful AI assistant..."></textarea>
+      <div style="margin-top:10px">
+        <button class="btn btn-primary" onclick="saveSettings()">Save Prompt</button>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<!-- Add User Modal -->
+<div class="modal-bg" id="add-user-modal">
+  <div class="modal">
+    <h3>Add User</h3>
+    <p class="modal-sub">Create a new user account.</p>
+    <div class="field">
+      <label>Username</label>
+      <input type="text" id="new-username" placeholder="username" />
+    </div>
+    <div class="field">
+      <label>Password</label>
+      <input type="password" id="new-password" placeholder="password" />
+    </div>
+    <div id="add-err" style="color:var(--red);font-size:13px;display:none;margin-top:8px"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" onclick="closeModal('add-user-modal')">Cancel</button>
+      <button class="btn btn-primary" onclick="addUser()">Create User</button>
+    </div>
+  </div>
+</div>
+
+<!-- Change Password Modal -->
+<div class="modal-bg" id="pw-modal">
+  <div class="modal">
+    <h3>Change Password</h3>
+    <p class="modal-sub">Set a new password for <strong id="pw-modal-name"></strong>.</p>
+    <div class="field">
+      <label>New Password</label>
+      <input type="password" id="new-pw" placeholder="new password" />
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" onclick="closeModal('pw-modal')">Cancel</button>
+      <button class="btn btn-primary" onclick="changePw()">Update Password</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const token = localStorage.getItem('token');
+  const isAdmin = localStorage.getItem('isAdmin') === 'true';
+  if (!token || !isAdmin) window.location.href = 'login.html';
+
+  let pwTargetId = null;
+
+  // ── Tab switching ──────────────────────────
+  function switchTab(name) {
+    document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+    document.getElementById('tab-' + name).classList.add('active');
+    event.target.classList.add('active');
+    if (name === 'analytics') loadAnalytics();
+    else if (name === 'users') loadUsers();
+    else if (name === 'conversations') loadConvos();
+    else if (name === 'settings') loadSettings();
+  }
+
+  // ── API helper ─────────────────────────────
+  async function api(url, method = 'GET', body) {
+    const opts = {
+      method,
+      headers: { 'Content-Type': 'application/json', 'x-session-token': token }
+    };
+    if (body) opts.body = JSON.stringify(body);
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed');
+    return data;
+  }
+
+  // ── Analytics ──────────────────────────────
+  async function loadAnalytics() {
+    try {
+      const d = await api('/api/admin/analytics');
+      document.getElementById('st-users').textContent = d.totalUsers;
+      document.getElementById('st-convos').textContent = d.totalConvos;
+      document.getElementById('st-msgs').textContent = d.totalMessages;
+      document.getElementById('st-tokens').textContent = fmtNum(d.totalTokens || 0);
+
+      // Bar chart
+      const chart = document.getElementById('bar-chart');
+      if (d.msgsByDay.length) {
+        const max = Math.max(...d.msgsByDay.map(x => x.count), 1);
+        chart.innerHTML = d.msgsByDay.map(x => `
+          <div class="bar-wrap" title="${x.count} messages on ${x.day}">
+            <div class="bar" style="height:${Math.max((x.count/max)*52,2)}px"></div>
+            <div class="bar-lbl">${x.day.slice(5)}</div>
+          </div>`).join('');
+      } else {
+        chart.innerHTML = '<div style="color:var(--text3);font-size:13px">No data yet</div>';
+      }
+
+      // Top users
+      const tbody = document.getElementById('top-users');
+      if (d.topUsers.length) {
+        tbody.innerHTML = d.topUsers.map(u => `
+          <tr><td>${escHtml(u.username)}</td><td>${u.count}</td></tr>`).join('');
+      } else {
+        tbody.innerHTML = '<tr><td colspan="2" class="empty-row">No data yet</td></tr>';
+      }
+    } catch (e) { console.error(e); }
+  }
+
+  // ── Users ──────────────────────────────────
+  async function loadUsers() {
+    try {
+      const d = await api('/api/admin/users');
+      const tbody = document.getElementById('users-tbody');
+      if (!d.users.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="empty-row">No users yet</td></tr>';
+        return;
+      }
+      tbody.innerHTML = d.users.map(u => `
+        <tr>
+          <td>${escHtml(u.username)}</td>
+          <td><span class="badge ${u.is_admin ? 'badge-admin' : 'badge-user'}">${u.is_admin ? 'Admin' : 'User'}</span></td>
+          <td>${new Date(u.created_at * 1000).toLocaleDateString()}</td>
+          <td>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-ghost btn-sm" onclick="openPwModal('${u.id}','${escHtml(u.username)}')">Change PW</button>
+              ${!u.is_admin ? `<button class="btn btn-danger btn-sm" onclick="deleteUser('${u.id}','${escHtml(u.username)}')">Delete</button>` : ''}
+            </div>
+          </td>
+        </tr>`).join('');
+    } catch (e) { console.error(e); }
+  }
+
+  async function addUser() {
+    const username = document.getElementById('new-username').value.trim();
+    const password = document.getElementById('new-password').value;
+    const err = document.getElementById('add-err');
+    if (!username || !password) { err.textContent = 'Fill in all fields.'; err.style.display = 'block'; return; }
+    try {
+      await api('/api/admin/users', 'POST', { username, password });
+      closeModal('add-user-modal');
+      document.getElementById('new-username').value = '';
+      document.getElementById('new-password').value = '';
+      loadUsers();
+    } catch (e) { err.textContent = e.message; err.style.display = 'block'; }
+  }
+
+  async function deleteUser(id, name) {
+    if (!confirm(`Delete user "${name}" and all their conversations?`)) return;
+    await api(`/api/admin/users/${id}`, 'DELETE');
+    loadUsers();
+  }
+
+  function openPwModal(id, name) {
+    pwTargetId = id;
+    document.getElementById('pw-modal-name').textContent = name;
+    document.getElementById('new-pw').value = '';
+    document.getElementById('pw-modal').classList.add('open');
+  }
+
+  async function changePw() {
+    const pw = document.getElementById('new-pw').value;
+    if (!pw) return;
+    await api(`/api/admin/users/${pwTargetId}/password`, 'PUT', { password: pw });
+    closeModal('pw-modal');
+  }
+
+  // ── Conversations ──────────────────────────
+  async function loadConvos() {
+    try {
+      const d = await api('/api/admin/conversations');
+      const tbody = document.getElementById('convos-tbody');
+      if (!d.conversations.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="empty-row">No conversations yet</td></tr>';
+        return;
+      }
+      tbody.innerHTML = d.conversations.map(c => `
+        <tr>
+          <td>${escHtml(c.title)}</td>
+          <td>${escHtml(c.username)}</td>
+          <td style="font-family:monospace;font-size:11px">${c.model}</td>
+          <td>${new Date(c.updated_at * 1000).toLocaleString()}</td>
+          <td><button class="btn btn-ghost btn-sm" onclick="viewConvo('${c.id}','${escHtml(c.title)}')">View</button></td>
+        </tr>`).join('');
+    } catch (e) { console.error(e); }
+  }
+
+  async function viewConvo(id, title) {
+    try {
+      const d = await api(`/api/admin/conversations/${id}`);
+      document.getElementById('convo-detail-title').textContent = title + ' · ' + (d.username || '');
+      const viewer = document.getElementById('convo-viewer');
+      if (!d.messages.length) {
+        viewer.innerHTML = '<div class="empty-row">No messages</div>';
+      } else {
+        viewer.innerHTML = d.messages.map(m => `
+          <div class="cv-msg">
+            <div class="cv-role ${m.role}">${m.role}</div>
+            <div class="cv-content">${escHtml(m.content)}</div>
+          </div>`).join('');
+      }
+      document.getElementById('convo-detail').style.display = 'block';
+      document.getElementById('convo-detail').scrollIntoView({ behavior: 'smooth' });
+    } catch (e) { console.error(e); }
+  }
+
+  // ── Settings ───────────────────────────────
+  async function loadSettings() {
+    try {
+      const d = await api('/api/admin/settings');
+      document.getElementById('system-prompt').value = d.systemPrompt || '';
+    } catch {}
+  }
+
+  async function saveSettings() {
+    const systemPrompt = document.getElementById('system-prompt').value;
+    await api('/api/admin/settings', 'PUT', { systemPrompt });
+    alert('Settings saved!');
+  }
+
+  // ── Modal helpers ──────────────────────────
+  function openAddUser() {
+    document.getElementById('add-err').style.display = 'none';
+    document.getElementById('add-user-modal').classList.add('open');
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.remove('open');
+  }
+
+  document.querySelectorAll('.modal-bg').forEach(m => {
+    m.addEventListener('click', e => { if (e.target === m) m.classList.remove('open'); });
+  });
+
+  // ── Utils ──────────────────────────────────
+  function escHtml(s) {
+    if (!s) return '';
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  function fmtNum(n) {
+    if (n >= 1000000) return (n/1000000).toFixed(1)+'M';
+    if (n >= 1000) return (n/1000).toFixed(1)+'K';
+    return n;
+  }
+
+  // ── Init ───────────────────────────────────
+  loadAnalytics();
+</script>
+</body>
+</html>
