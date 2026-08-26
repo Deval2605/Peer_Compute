@@ -1,6 +1,6 @@
 # Dependencies
 node_modules/
-
+localai_data.json
 # Binary executables
 cloudflared.exe
 
@@ -15,3 +15,9 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
+
+
+# git add package.json
+# git commit -m "Day 2: Add package.json"
+# git push origin main 
+# gitignore package.json package-lock.json index.html login.html / about.html admin.html server.js 
