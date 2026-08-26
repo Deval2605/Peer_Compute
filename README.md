@@ -24,27 +24,25 @@ Before running the project, make sure you have:
 
 Open **three separate command prompts** in the project directory.
 
-### Terminal 1 — Start Server
+### T 1 : Start Server
 
 ```bash
 node server.js
 ```
 
-### Terminal 2 — Start Cloudflare Tunnel
+### T 2 : Start Cloudflare Tunnel
 
 ```bash
 cloudflared tunnel --protocol http2 --url http://localhost:3000
 ```
 
-### Terminal 3 — Start Ollama Model
+### T 3 : Start Ollama Model
 
 ```bash
 ollama run gemma3:1b
 ```
 
 ---
-
-### Troubleshooting
 
 If the project does not start correctly, try creating an empty file:
 
@@ -56,6 +54,6 @@ in the project directory.
 
 ---
 
-### Upcoming Updates
+I will keep up with further updates. (26/08/26)
 
-More features and improvements coming soon 🚀
+
