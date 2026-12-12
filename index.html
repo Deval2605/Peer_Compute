@@ -622,10 +622,19 @@
     try {
       const res = await api('/api/models');
       models = res.models || [];
+      const groups = res.groups || [];
       const sel = document.getElementById('model-select');
-      sel.innerHTML = models.length
-        ? models.map(m => `<option value="${m}">${m}</option>`).join('')
-        : '<option value="gemma3:1b">gemma3:1b</option>';
+      if (groups.length) {
+        sel.innerHTML = groups.map(g =>
+          `<optgroup label="${escHtml(g.label)}">${g.models.map(m =>
+            `<option value="${escHtml(m.id)}">${escHtml(m.label)}</option>`
+          ).join('')}</optgroup>`
+        ).join('');
+      } else {
+        sel.innerHTML = models.length
+          ? models.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('')
+          : '<option value="gemma3:1b">gemma3:1b</option>';
+      }
     } catch {}
   }
 
@@ -681,7 +690,16 @@
 
       // Set model selector to match convo model
       const modelSel = document.getElementById('model-select');
-      if (res.conversation.model) modelSel.value = res.conversation.model;
+      if (res.conversation.model) {
+        const exists = Array.from(modelSel.options).some(o => o.value === res.conversation.model);
+        if (!exists) {
+          const opt = document.createElement('option');
+          opt.value = res.conversation.model;
+          opt.textContent = res.conversation.model;
+          modelSel.appendChild(opt);
+        }
+        modelSel.value = res.conversation.model;
+      }
 
       for (const m of res.messages) {
         appendMessage(m.role === 'user' ? username : 'Local AI', m.content, m.role, false);
@@ -743,7 +761,7 @@
     } catch (e) {
       typingEl.remove();
       if (e.status === 401) { localStorage.clear(); window.location.href = 'login.html'; }
-      else appendMessage('Local AI', 'Something went wrong. Please try again.', 'error', false);
+      else appendMessage('Local AI', e.message || 'Something went wrong. Please try again.', 'error', false);
     }
 
     busy = false;
@@ -880,7 +898,7 @@
   }
 
   function escHtml(s) {
-    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
   async function api(url, method = 'GET', body) {
