@@ -13,6 +13,7 @@ Before running the project, make sure you have:
      gemma3:1b
      ```
    - Cloud models can also be used.
+   - Configure the Api keys (I used Groq and Gemini)
 
 2. **Cloudflared setup**
    - Download `cloudflared.exe`.
@@ -55,5 +56,13 @@ in the project directory.
 ---
 
 I will keep up with further updates. (26/08/26)
+
+---
+
+Update (12/12/26)
+
+Updated and patched a major security lapse :
+server logic was exposed in production. fixed by wanted-presentation.
+Server hijacking risk mitigated. server authentication strengthened. 
 
 
