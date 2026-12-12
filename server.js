@@ -8,22 +8,56 @@ import crypto from "crypto";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.use(express.json());
-app.use(express.static("."));
+
+// Only serve the intended frontend HTML pages (avoid exposing server.js, localai_data.json, etc.)
+const PUBLIC_PAGES = {
+  "/": "index.html",
+  "/index.html": "index.html",
+  "/login.html": "login.html",
+  "/admin.html": "admin.html",
+  "/about.html": "about.html",
+};
+for (const [route, file] of Object.entries(PUBLIC_PAGES)) {
+  app.get(route, (req, res) => res.sendFile(path.join(__dirname, file)));
+}
+
+// Load .env if present (without overriding existing OS env vars)
+function loadEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  for (const rawLine of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (!process.env[key]) process.env[key] = val;
+  }
+}
+loadEnvFile(path.join(__dirname, ".env"));
 
 // ══════════════════════════════════════════════════════════
 //  CONFIG
 // ══════════════════════════════════════════════════════════
 const CONFIG = {
-  adminPassword: "admin_deval_99",
+  adminPassword: process.env.ADMIN_PASSWORD || "",
   ollamaUrl: "http://127.0.0.1:11434",
+  groqUrl: "https://api.groq.com/openai/v1",
+  geminiUrl: "https://generativelanguage.googleapis.com/v1beta",
   defaultModel: "gemma3:1b",
   maxTokens: 300,
+  cloudMaxTokens: 2048,
   maxInputLength: 2000,
   maxQueueSize: 20,
   rateLimitPerMinute: 15,
   tokenTTLMs: 24 * 60 * 60 * 1000,
   port: 3000,
   dbFile: "./localai_data.json",
+  groqFallbackModels: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+  geminiFallbackModels: ["gemini-3.5-flash", "gemini-3.6"],
 };
 
 // ══════════════════════════════════════════════════════════
@@ -53,17 +87,21 @@ if (!DB._nextUserId) DB._nextUserId = Object.keys(DB.users).length + 1;
 saveDb(DB);
 
 // ── Helpers ────────────────────────────────────────────────
-const hashPw  = (pw) => crypto.createHash("sha256").update(pw).digest("hex");
+const hashPw = (pw) => crypto.createHash("sha256").update(pw).digest("hex");
 const genToken = () => crypto.randomBytes(32).toString("hex");
-const genId    = () => crypto.randomBytes(8).toString("hex");
-const now      = () => Date.now();
+const genId = () => crypto.randomBytes(8).toString("hex");
+const now = () => Date.now();
 
-// Seed admin user
+// Seed admin user on first run (uses ADMIN_PASSWORD env var or generates a random password)
 if (!Object.values(DB.users).find(u => u.username === "admin")) {
   const id = DB._nextUserId++;
-  DB.users[id] = { id, username: "admin", password: hashPw(CONFIG.adminPassword), isAdmin: true, createdAt: now() };
+  const initialAdminPassword = CONFIG.adminPassword || crypto.randomBytes(9).toString("base64url");
+  DB.users[id] = { id, username: "admin", password: hashPw(initialAdminPassword), isAdmin: true, createdAt: now() };
   saveDb(DB);
-  console.log("Admin user created  (username: admin)");
+  console.log(`Admin user created (username: admin, password: ${initialAdminPassword})`);
+  if (!CONFIG.adminPassword) {
+    console.log("   Save this generated password or change it in admin.html.");
+  }
 }
 
 // ══════════════════════════════════════════════════════════
@@ -167,15 +205,128 @@ app.post("/api/logout", requireAuth, (req, res) => {
 //  ROUTES — MODELS
 // ══════════════════════════════════════════════════════════
 
-app.get("/api/models", requireAuth, async (req, res) => {
-  try {
-    const r = await fetch(`${CONFIG.ollamaUrl}/api/tags`);
-    const data = await r.json();
-    const models = data.models?.map(m => m.name) || [CONFIG.defaultModel];
-    res.json({ models });
-  } catch {
-    res.json({ models: [CONFIG.defaultModel] });
+const modelListCache = {
+  groq: { at: 0, models: null },
+  gemini: { at: 0, models: null },
+};
+const MODEL_CACHE_TTL_MS = 60 * 1000;
+
+async function fetchGroqModels() {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return CONFIG.groqFallbackModels;
+  if (modelListCache.groq.models && now() - modelListCache.groq.at < MODEL_CACHE_TTL_MS) {
+    return modelListCache.groq.models;
   }
+  try {
+    const r = await fetch(`${CONFIG.groqUrl}/models`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return CONFIG.groqFallbackModels;
+    const data = await r.json();
+    const models = (data.data || [])
+      .filter(m => m.active !== false && !/(whisper|orpheus|tts|guard)/i.test(m.id))
+      .map(m => m.id)
+      .sort();
+    if (!models.length) return CONFIG.groqFallbackModels;
+    modelListCache.groq = { at: now(), models };
+    return models;
+  } catch {
+    return CONFIG.groqFallbackModels;
+  }
+}
+
+async function fetchGeminiModels() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return CONFIG.geminiFallbackModels;
+  if (modelListCache.gemini.models && now() - modelListCache.gemini.at < MODEL_CACHE_TTL_MS) {
+    return modelListCache.gemini.models;
+  }
+  try {
+    const r = await fetch(`${CONFIG.geminiUrl}/models?pageSize=100`, {
+      headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return CONFIG.geminiFallbackModels;
+    const data = await r.json();
+    const models = (data.models || [])
+      .filter(m =>
+        m.supportedGenerationMethods?.includes("generateContent") &&
+        /^models\/gemini-/i.test(m.name) &&
+        !/(embedding|imagen|veo|tts|robotics|computer-use|deep-research|-image|audio|aqa)/i.test(m.name)
+      )
+      .map(m => m.name.replace(/^models\//, ""));
+    if (!models.length) return CONFIG.geminiFallbackModels;
+    // Put recommended fast/flagship models first
+    models.sort((a, b) => {
+      const rank = id => (id === "gemini-3.5-flash" ? 0 : id === "gemini-3.6" ? 1 : id.includes("flash") ? 2 : 3);
+      return rank(a) - rank(b) || b.localeCompare(a);
+    });
+    modelListCache.gemini = { at: now(), models };
+    return models;
+  } catch {
+    return CONFIG.geminiFallbackModels;
+  }
+}
+
+async function fetchOllamaModels() {
+  try {
+    const r = await fetch(`${CONFIG.ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) throw new Error("Ollama tags error");
+    const data = await r.json();
+    const raw = data.models || [];
+    const local = [];
+    const cloud = [];
+    for (const m of raw) {
+      if (m.remote_host || /[:\-]cloud$/i.test(m.name)) cloud.push(m.name);
+      else local.push(m.name);
+    }
+    // Keep defaultModel first among local models so it works out of the box
+    local.sort((a, b) => (a === CONFIG.defaultModel ? -1 : b === CONFIG.defaultModel ? 1 : 0));
+    if (!local.length && !cloud.length) local.push(CONFIG.defaultModel);
+    return { local, cloud };
+  } catch {
+    return { local: [CONFIG.defaultModel], cloud: [] };
+  }
+}
+
+app.get("/api/models", requireAuth, async (req, res) => {
+  const [groqModels, geminiModels, ollama] = await Promise.all([
+    fetchGroqModels(),
+    fetchGeminiModels(),
+    fetchOllamaModels(),
+  ]);
+
+  const hasGroq = !!process.env.GROQ_API_KEY;
+  const hasGemini = !!process.env.GEMINI_API_KEY;
+
+  const groqGroup = {
+    label: hasGroq ? "Groq Cloud" : "Groq Cloud (set GROQ_API_KEY in .env)",
+    models: groqModels.map(id => ({ id: `groq:${id}`, label: id })),
+  };
+  const geminiGroup = {
+    label: hasGemini ? "Google Gemini" : "Google Gemini (set GEMINI_API_KEY in .env)",
+    models: geminiModels.map(id => ({ id: `gemini:${id}`, label: id })),
+  };
+  const ollamaLocalGroup = ollama.local.length
+    ? { label: "Ollama (Local)", models: ollama.local.map(id => ({ id, label: id })) }
+    : null;
+  const ollamaCloudGroup = ollama.cloud.length
+    ? { label: "Ollama (Cloud)", models: ollama.cloud.map(id => ({ id, label: id })) }
+    : null;
+
+  // Put configured cloud APIs first, then working local models, then Ollama Cloud, then unconfigured APIs
+  const groups = [
+    ...(hasGroq ? [groqGroup] : []),
+    ...(hasGemini ? [geminiGroup] : []),
+    ...(ollamaLocalGroup ? [ollamaLocalGroup] : []),
+    ...(ollamaCloudGroup ? [ollamaCloudGroup] : []),
+    ...(!hasGroq ? [groqGroup] : []),
+    ...(!hasGemini ? [geminiGroup] : []),
+  ];
+
+  const models = groups.flatMap(g => g.models.map(m => m.id));
+  res.json({ models, groups });
 });
 
 // ══════════════════════════════════════════════════════════
@@ -253,12 +404,12 @@ app.post("/api/chat", requireAuth, (req, res) => {
 // ══════════════════════════════════════════════════════════
 
 app.get("/api/admin/analytics", requireAdmin, (req, res) => {
-  const allUsers    = Object.values(DB.users);
-  const allConvos   = Object.values(DB.conversations);
+  const allUsers = Object.values(DB.users);
+  const allConvos = Object.values(DB.conversations);
   const allMessages = Object.values(DB.messages).flat();
 
   const totalMessages = allMessages.length;
-  const totalTokens   = allMessages.reduce((s, m) => s + (m.tokens || 0), 0);
+  const totalTokens = allMessages.reduce((s, m) => s + (m.tokens || 0), 0);
 
   const cutoff24h = now() - 86400000;
   const activeUserIds = new Set(
@@ -269,8 +420,8 @@ app.get("/api/admin/analytics", requireAdmin, (req, res) => {
 
   const msgsPerHour = [];
   for (let i = 11; i >= 0; i--) {
-    const from  = now() - (i + 1) * 3600000;
-    const to    = now() - i * 3600000;
+    const from = now() - (i + 1) * 3600000;
+    const to = now() - i * 3600000;
     const label = new Date(to).getHours() + ":00";
     const count = allMessages.filter(m => m.createdAt >= from && m.createdAt < to).length;
     msgsPerHour.push({ label, count });
@@ -394,6 +545,129 @@ app.get("/health", async (req, res) => {
 // ══════════════════════════════════════════════════════════
 //  QUEUE PROCESSOR
 // ══════════════════════════════════════════════════════════
+
+class ProviderError extends Error {
+  constructor(message, statusCode = 502) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+function extractErrorMessage(rawText, fallback) {
+  try {
+    const parsed = JSON.parse(rawText);
+    return parsed.error?.message || (typeof parsed.error === "string" ? parsed.error : "") || parsed.message || fallback;
+  } catch {
+    return rawText?.trim() || fallback;
+  }
+}
+
+async function callGroq(model, systemPrompt, history) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new ProviderError("Groq API key not configured. Add GROQ_API_KEY to .env and restart the server.", 503);
+
+  const messages = [
+    ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
+    ...history.map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content })),
+  ];
+
+  const response = await fetch(`${CONFIG.groqUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      max_tokens: CONFIG.cloudMaxTokens,
+      temperature: 0.7,
+    }),
+  });
+
+  const text = await response.text();
+  if (!response.ok) {
+    throw new ProviderError(`Groq error (${response.status}): ${extractErrorMessage(text, response.statusText)}`);
+  }
+
+  const data = JSON.parse(text);
+  const reply = data.choices?.[0]?.message?.content?.trim();
+  if (!reply) throw new ProviderError("Groq returned an empty response.");
+  const tokensUsed = data.usage?.completion_tokens || data.usage?.total_tokens || 0;
+  return { reply, tokensUsed };
+}
+
+async function callGemini(model, systemPrompt, history) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new ProviderError("Gemini API key not configured. Add GEMINI_API_KEY to .env and restart the server.", 503);
+
+  const body = {
+    ...(systemPrompt ? { system_instruction: { parts: [{ text: systemPrompt }] } } : {}),
+    contents: history.map(m => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }],
+    })),
+    generationConfig: {
+      maxOutputTokens: CONFIG.cloudMaxTokens,
+      temperature: 0.7,
+    },
+  };
+
+  const response = await fetch(`${CONFIG.geminiUrl}/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify(body),
+  });
+
+  const text = await response.text();
+  if (!response.ok) {
+    throw new ProviderError(`Gemini error (${response.status}): ${extractErrorMessage(text, response.statusText)}`);
+  }
+
+  const data = JSON.parse(text);
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const reply = parts.filter(p => !p.thought && p.text).map(p => p.text).join("").trim();
+  if (!reply) {
+    const finishReason = data.candidates?.[0]?.finishReason;
+    throw new ProviderError(finishReason ? `Gemini returned no text (${finishReason}).` : "Gemini returned an empty response.");
+  }
+  const tokensUsed = data.usageMetadata?.candidatesTokenCount || data.usageMetadata?.totalTokenCount || 0;
+  return { reply, tokensUsed };
+}
+
+async function callOllama(model, systemPrompt, history) {
+  let prompt = systemPrompt ? `System: ${systemPrompt}\n\n` : "";
+  for (const msg of history) {
+    prompt += msg.role === "user" ? `User: ${msg.content}\n` : `Assistant: ${msg.content}\n`;
+  }
+  prompt += "Assistant:";
+
+  const response = await fetch(`${CONFIG.ollamaUrl}/api/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model,
+      prompt,
+      stream: false,
+      options: { num_predict: CONFIG.maxTokens, temperature: 0.7, stop: ["User:", "\nUser:"] },
+    }),
+  });
+
+  const text = await response.text();
+  if (!response.ok) {
+    throw new ProviderError(`Ollama (${response.status}): ${extractErrorMessage(text, `status ${response.status}`)}`);
+  }
+
+  const lines = text.trim().split("\n").filter(Boolean);
+  const data = JSON.parse(lines[lines.length - 1]);
+  if (!data.response) throw new ProviderError("Empty response from Ollama.");
+
+  return { reply: data.response.trim(), tokensUsed: data.eval_count || 0 };
+}
+
 async function processQueue() {
   if (processing || queue.length === 0) return;
   processing = true;
@@ -406,33 +680,17 @@ async function processQueue() {
 
     const history = DB.messages[job.conversationId].slice(-10);
     const systemPrompt = DB.settings.systemPrompt || "";
-    let prompt = systemPrompt ? `System: ${systemPrompt}\n\n` : "";
-    for (const msg of history) {
-      prompt += msg.role === "user" ? `User: ${msg.content}\n` : `Assistant: ${msg.content}\n`;
+
+    let result;
+    if (job.model.startsWith("groq:")) {
+      result = await callGroq(job.model.slice(5), systemPrompt, history);
+    } else if (job.model.startsWith("gemini:")) {
+      result = await callGemini(job.model.slice(7), systemPrompt, history);
+    } else {
+      result = await callOllama(job.model, systemPrompt, history);
     }
-    prompt += "Assistant:";
 
-    const response = await fetch(`${CONFIG.ollamaUrl}/api/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: job.model,
-        prompt,
-        stream: false,
-        options: { num_predict: CONFIG.maxTokens, temperature: 0.7, stop: ["User:", "\nUser:"] },
-      }),
-    });
-
-    if (!response.ok) throw new Error(`Ollama status ${response.status}`);
-
-    const text = await response.text();
-    const lines = text.trim().split("\n").filter(Boolean);
-    const data = JSON.parse(lines[lines.length - 1]);
-    if (!data.response) throw new Error("Empty response");
-
-    const reply = data.response.trim();
-    const tokensUsed = data.eval_count || 0;
-
+    const { reply, tokensUsed } = result;
     DB.messages[job.conversationId].push({ role: "assistant", content: reply, tokens: tokensUsed, createdAt: now() });
 
     const convo = DB.conversations[job.conversationId];
@@ -448,6 +706,8 @@ async function processQueue() {
     console.error("[ERROR]", err.message);
     if (err.message.includes("ECONNREFUSED")) {
       job.res.status(503).json({ error: "AI model offline. Start Ollama first." });
+    } else if (err instanceof ProviderError) {
+      job.res.status(err.statusCode).json({ error: err.message });
     } else if (err.message.includes("model not found") || err.message.includes("404")) {
       job.res.status(503).json({ error: `Model not found. Run: ollama pull ${job.model}` });
     } else {
@@ -464,6 +724,7 @@ async function processQueue() {
 // ══════════════════════════════════════════════════════════
 app.listen(CONFIG.port, () => {
   console.log(`\n✅ Server → http://localhost:${CONFIG.port}`);
-  console.log(`   Admin login  : username=admin  password=${CONFIG.adminPassword}`);
-  console.log(`   Admin panel  : http://localhost:${CONFIG.port}/admin.html\n`);
+  console.log(`   Admin login  : username=admin`);
+  console.log(`   Admin panel  : http://localhost:${CONFIG.port}/admin.html`);
+  console.log(`   Providers    : Ollama=${CONFIG.ollamaUrl} | Groq=${process.env.GROQ_API_KEY ? "configured" : "not set"} | Gemini=${process.env.GEMINI_API_KEY ? "configured" : "not set"}\n`);
 });
